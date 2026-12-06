@@ -15,28 +15,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Extract uploaded ZIP files if present
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do
+            echo "Extracting $z..."
+            unzip -o "$z"
+          done
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'gradle'
-
-      - name: Extract uploaded ZIP if present
-        run: |
-          if ls *.zip 1> /dev/null 2>&1; then
-            for z in *.zip; do
-              echo "Extracting $z..."
-              unzip -o "$z"
-            done
-          fi
 
       - name: Locate Android project directory
         id: locate
         run: |
-          GRADLE_FILE=$(find . -maxdepth 4 \( -name "build.gradle" -o -name "build.gradle.kts" \) -path "*/app/*" | head -n 1)
+          GRADLE_FILE=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) -path "*/app/*" | head -n 1)
           if [ -z "$GRADLE_FILE" ]; then
-            echo "Error: app/build.gradle(.kts) not found!"
+            echo "Error: app/build.gradle(.kts) not found in repository!"
+            echo "Current files in repo:"
+            find . -maxdepth 3
             exit 1
           fi
           APP_DIR=$(dirname "$GRADLE_FILE")
@@ -45,6 +45,14 @@ jobs:
           echo "app_gradle=$GRADLE_FILE" >> $GITHUB_OUTPUT
           echo "Detected project root: $PROJECT_ROOT"
           echo "Detected app gradle: $GRADLE_FILE"
+
+      - name: Merge updated Kotlin files into located app directory
+        run: |
+          TARGET_JAVA_DIR="${{ steps.locate.outputs.project_root }}/app/src/main/java/com/daily/kchokeyboard"
+          if [ -d "./app/src/main/java/com/daily/kchokeyboard" ] && [ "./app/src/main/java/com/daily/kchokeyboard" != "$TARGET_JAVA_DIR" ]; then
+            mkdir -p "$TARGET_JAVA_DIR"
+            cp -f ./app/src/main/java/com/daily/kchokeyboard/*.kt "$TARGET_JAVA_DIR/"
+          fi
 
       - name: Ensure ONNX Runtime dependency in Gradle
         working-directory: ${{ steps.locate.outputs.project_root }}
