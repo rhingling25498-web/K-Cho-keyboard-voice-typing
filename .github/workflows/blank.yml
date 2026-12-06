@@ -26,38 +26,103 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Locate or Extract Android Project
+        id: locate
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          find_project() {
+            local root="$1"
+            while IFS= read -r -d '' settings; do
+              local dir
+              dir="$(dirname "$settings")"
+
+              if [[ -f "$dir/app/build.gradle.kts" || \
+                    -f "$dir/app/build.gradle" ]]; then
+                realpath "$dir"
+                return 0
+              fi
+            done < <(
+              find "$root" \
+                -type f \
+                \( -name "settings.gradle.kts" -o -name "settings.gradle" \) \
+                -not -path "*/.git/*" \
+                -print0
+            )
+            return 1
+          }
+
+          PROJECT_DIR=""
+
+          # First: search the repository
+          if PROJECT_DIR="$(find_project "$GITHUB_WORKSPACE")"; then
+            echo "Project found: $PROJECT_DIR"
+          else
+            echo "Project not found directly. Searching ZIP files..."
+
+            ZIP_FILE="$(find "$GITHUB_WORKSPACE" \
+              -type f -iname '*.zip' \
+              -not -path '*/.git/*' \
+              -print -quit)"
+
+            if [[ -z "$ZIP_FILE" ]]; then
+              echo "::error::No Android project or ZIP file found."
+              find "$GITHUB_WORKSPACE" -maxdepth 4 -type f
+              exit 1
+            fi
+
+            EXTRACT_DIR="$RUNNER_TEMP/kcho-project"
+            mkdir -p "$EXTRACT_DIR"
+
+            unzip -q "$ZIP_FILE" -d "$EXTRACT_DIR"
+
+            PROJECT_DIR="$(find_project "$EXTRACT_DIR")" || {
+              echo "::error::ZIP does not contain a valid Android Gradle project."
+              find "$EXTRACT_DIR" -maxdepth 5 -type f
+              exit 1
+            }
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+          echo "Using Android project:"
+          echo "$PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Check Project
+      - name: Verify Project Files
+        working-directory: ${{ steps.locate.outputs.project_dir }}
         run: |
-          test -f settings.gradle.kts
-          test -f app/build.gradle.kts
-          echo "Project files found"
+          test -f app/build.gradle.kts -o -f app/build.gradle
+          test -f settings.gradle.kts -o -f settings.gradle
+          echo "Android project verification passed."
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build Debug and Release APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          gradle --version
+          gradle assembleDebug assembleRelease --no-daemon --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: KCho-Keyboard-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Build Release APK
-        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: KCho-Keyboard-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
