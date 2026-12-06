@@ -3,13 +3,9 @@ name: Build KCho Keyboard APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   pull_request:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -32,75 +28,36 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
 
-      - name: Setup Gradle 8.7
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Locate Android Project
-        id: project
-        shell: bash
+      - name: Check Project
         run: |
-          if [ -f "settings.gradle.kts" ] || [ -f "settings.gradle" ]; then
-            PROJECT_ROOT="$GITHUB_WORKSPACE"
-          else
-            ZIP_FILE=$(find . -maxdepth 2 -type f \
-              -iname "*.zip" | head -n 1)
-
-            if [ -z "$ZIP_FILE" ]; then
-              echo "Android project ZIP not found!"
-              exit 1
-            fi
-
-            mkdir -p "$RUNNER_TEMP/kcho-project"
-            unzip -oq "$ZIP_FILE" \
-              -d "$RUNNER_TEMP/kcho-project"
-
-            PROJECT_ROOT=$(find "$RUNNER_TEMP/kcho-project" \
-              -name settings.gradle.kts \
-              -o -name settings.gradle | head -n 1)
-
-            if [ -z "$PROJECT_ROOT" ]; then
-              echo "Gradle settings file not found!"
-              exit 1
-            fi
-
-            PROJECT_ROOT=$(dirname "$PROJECT_ROOT")
-          fi
-
-          if [ ! -f "$PROJECT_ROOT/app/build.gradle.kts" ] \
-             && [ ! -f "$PROJECT_ROOT/app/build.gradle" ]; then
-            echo "App Gradle file not found!"
-            exit 1
-          fi
-
-          echo "root=$PROJECT_ROOT" >> "$GITHUB_OUTPUT"
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          echo "Project files found"
 
       - name: Build Debug APK
-        working-directory: ${{ steps.project.outputs.root }}
-        run: |
-          gradle assembleDebug \
-            --no-daemon \
-            --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: KCho-Keyboard-Debug-APK
-          path: ${{ steps.project.outputs.root }}/app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Build Release APK
-        working-directory: ${{ steps.project.outputs.root }}
-        run: |
-          gradle assembleRelease \
-            --no-daemon \
-            --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: KCho-Keyboard-Release-APK
-          path: ${{ steps.project.outputs.root }}/app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
