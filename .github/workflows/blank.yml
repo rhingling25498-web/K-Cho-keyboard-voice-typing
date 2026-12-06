@@ -1,89 +1,106 @@
+
 name: Build KCho Keyboard APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Extract uploaded ZIP files if present
-        run: |
-          shopt -s nullglob
-          for z in *.zip; do
-            echo "Extracting $z..."
-            unzip -o "$z"
-          done
-
-      - name: Set up JDK 17
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
 
-      - name: Locate Android project directory
-        id: locate
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Locate Android Project
+        id: project
+        shell: bash
         run: |
-          GRADLE_FILE=$(find . -maxdepth 5 \( -name "build.gradle" -o -name "build.gradle.kts" \) -path "*/app/*" | head -n 1)
-          if [ -z "$GRADLE_FILE" ]; then
-            echo "Error: app/build.gradle(.kts) not found in repository!"
-            echo "Current files in repo:"
-            find . -maxdepth 3
+          if [ -f "settings.gradle.kts" ] || [ -f "settings.gradle" ]; then
+            PROJECT_ROOT="$GITHUB_WORKSPACE"
+          else
+            ZIP_FILE=$(find . -maxdepth 2 -type f \
+              -iname "*.zip" | head -n 1)
+
+            if [ -z "$ZIP_FILE" ]; then
+              echo "Android project ZIP not found!"
+              exit 1
+            fi
+
+            mkdir -p "$RUNNER_TEMP/kcho-project"
+            unzip -oq "$ZIP_FILE" \
+              -d "$RUNNER_TEMP/kcho-project"
+
+            PROJECT_ROOT=$(find "$RUNNER_TEMP/kcho-project" \
+              -name settings.gradle.kts \
+              -o -name settings.gradle | head -n 1)
+
+            if [ -z "$PROJECT_ROOT" ]; then
+              echo "Gradle settings file not found!"
+              exit 1
+            fi
+
+            PROJECT_ROOT=$(dirname "$PROJECT_ROOT")
+          fi
+
+          if [ ! -f "$PROJECT_ROOT/app/build.gradle.kts" ] \
+             && [ ! -f "$PROJECT_ROOT/app/build.gradle" ]; then
+            echo "App Gradle file not found!"
             exit 1
           fi
-          APP_DIR=$(dirname "$GRADLE_FILE")
-          PROJECT_ROOT=$(dirname "$APP_DIR")
-          echo "project_root=$PROJECT_ROOT" >> $GITHUB_OUTPUT
-          echo "app_gradle=$GRADLE_FILE" >> $GITHUB_OUTPUT
-          echo "Detected project root: $PROJECT_ROOT"
-          echo "Detected app gradle: $GRADLE_FILE"
 
-      - name: Merge updated Kotlin files into located app directory
-        run: |
-          TARGET_JAVA_DIR="${{ steps.locate.outputs.project_root }}/app/src/main/java/com/daily/kchokeyboard"
-          if [ -d "./app/src/main/java/com/daily/kchokeyboard" ] && [ "./app/src/main/java/com/daily/kchokeyboard" != "$TARGET_JAVA_DIR" ]; then
-            mkdir -p "$TARGET_JAVA_DIR"
-            cp -f ./app/src/main/java/com/daily/kchokeyboard/*.kt "$TARGET_JAVA_DIR/"
-          fi
-
-      - name: Ensure ONNX Runtime dependency in Gradle
-        working-directory: ${{ steps.locate.outputs.project_root }}
-        run: |
-          APP_GRADLE=$(basename "$(dirname "${{ steps.locate.outputs.app_gradle }}")")/$(basename "${{ steps.locate.outputs.app_gradle }}")
-          if ! grep -q "onnxruntime-android" "$APP_GRADLE"; then
-            echo "Adding onnxruntime-android dependency to $APP_GRADLE..."
-            if [[ "$APP_GRADLE" == *.kts ]]; then
-              printf '\ndependencies {\n    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.0")\n}\n' >> "$APP_GRADLE"
-            else
-              printf '\ndependencies {\n    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.19.0"\n}\n' >> "$APP_GRADLE"
-            fi
-          fi
-
-      - name: Setup Gradle Wrapper if missing
-        working-directory: ${{ steps.locate.outputs.project_root }}
-        run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-          else
-            gradle wrapper --gradle-version 8.7
-            chmod +x ./gradlew
-          fi
+          echo "root=$PROJECT_ROOT" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
-        working-directory: ${{ steps.locate.outputs.project_root }}
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        working-directory: ${{ steps.project.outputs.root }}
+        run: |
+          gradle assembleDebug \
+            --no-daemon \
+            --stacktrace
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KCho-Keyboard-Debug-APK
-          path: ${{ steps.locate.outputs.project_root }}/app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.project.outputs.root }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Build Release APK
+        working-directory: ${{ steps.project.outputs.root }}
+        run: |
+          gradle assembleRelease \
+            --no-daemon \
+            --stacktrace
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KCho-Keyboard-Release-APK
+          path: ${{ steps.project.outputs.root }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
