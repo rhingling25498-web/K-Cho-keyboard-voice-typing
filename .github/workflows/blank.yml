@@ -1,3 +1,4 @@
+
 name: Build K'Cho Keyboard APK
 
 on:
@@ -20,7 +21,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Android project and build APK
+      - name: Extract Android Project
         shell: bash
         run: |
           set -euo pipefail
@@ -28,17 +29,17 @@ jobs:
           WORK_DIR="$RUNNER_TEMP/kcho-project"
           mkdir -p "$WORK_DIR"
 
+          echo "Searching for Android project..."
+
           WRAPPER="$(find . -type f -name gradlew \
             -not -path './.git/*' -print -quit || true)"
 
           if [ -z "$WRAPPER" ]; then
-            echo "Searching for Android project ZIP..."
-
-            ZIP_FILE="$(find . -maxdepth 3 -type f \
+            ZIP_FILE="$(find . -maxdepth 4 -type f \
               -iname '*.zip' -print -quit || true)"
 
             if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: Project ZIP not found."
+              echo "ERROR: Android project ZIP not found."
               exit 1
             fi
 
@@ -50,38 +51,46 @@ jobs:
           fi
 
           if [ -z "$WRAPPER" ]; then
-            echo "ERROR: gradlew not found."
+            echo "ERROR: gradlew not found in project ZIP."
             find "$WORK_DIR" -maxdepth 6 -type f | head -100
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$WRAPPER")"
 
-          echo "Project: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
           chmod +x "$WRAPPER"
+
+      - name: Build Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
 
           cd "$PROJECT_DIR"
 
           ./gradlew --no-daemon assembleDebug
 
-          echo "Searching for generated APK..."
+          echo "Searching for APK..."
 
           APK_PATH="$(find "$PROJECT_DIR" -type f \
             -path '*/build/outputs/apk/debug/*.apk' \
             -print -quit || true)"
 
           if [ -z "$APK_PATH" ]; then
-            echo "ERROR: Build finished but APK was not found."
+            echo "ERROR: APK was not generated."
             find "$PROJECT_DIR" -type f -name '*.apk'
             exit 1
           fi
 
           mkdir -p "$GITHUB_WORKSPACE/apk-output"
 
-          cp "$APK_PATH" "$GITHUB_WORKSPACE/apk-output/KChoKeyboard.apk"
+          cp "$APK_PATH" \
+            "$GITHUB_WORKSPACE/apk-output/KChoKeyboard.apk"
 
-          echo "APK copied successfully:"
+          echo "APK successfully prepared:"
           ls -lh "$GITHUB_WORKSPACE/apk-output/"
 
       - name: Upload APK
