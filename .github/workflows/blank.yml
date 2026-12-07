@@ -28,36 +28,36 @@ jobs:
           WORK_DIR="$RUNNER_TEMP/kcho-project"
           mkdir -p "$WORK_DIR"
 
-          # Find Android project directly
-          WRAPPER="$(find . -type f -name gradlew -not -path './.git/*' -print -quit || true)"
+          WRAPPER="$(find . -type f -name gradlew \
+            -not -path './.git/*' -print -quit || true)"
 
-          # If not found, extract the bundled ZIP
           if [ -z "$WRAPPER" ]; then
-            echo "Project not found directly. Searching ZIP files..."
+            echo "Searching for Android project ZIP..."
 
-            ZIP_FILE="$(find . -maxdepth 3 -type f -iname '*.zip' -print -quit || true)"
+            ZIP_FILE="$(find . -maxdepth 3 -type f \
+              -iname '*.zip' -print -quit || true)"
 
             if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: No Android project ZIP found."
+              echo "ERROR: Project ZIP not found."
               exit 1
             fi
 
             echo "Extracting: $ZIP_FILE"
             unzip -q "$ZIP_FILE" -d "$WORK_DIR"
 
-            # Search for gradlew after extraction
-            WRAPPER="$(find "$WORK_DIR" -type f -name gradlew -print -quit || true)"
+            WRAPPER="$(find "$WORK_DIR" -type f \
+              -name gradlew -print -quit || true)"
           fi
 
           if [ -z "$WRAPPER" ]; then
-            echo "ERROR: ZIP does not contain a valid Android Gradle project."
+            echo "ERROR: gradlew not found."
             find "$WORK_DIR" -maxdepth 6 -type f | head -100
             exit 1
           fi
 
           PROJECT_DIR="$(dirname "$WRAPPER")"
 
-          echo "Android project found: $PROJECT_DIR"
+          echo "Project: $PROJECT_DIR"
 
           chmod +x "$WRAPPER"
 
@@ -65,9 +65,28 @@ jobs:
 
           ./gradlew --no-daemon assembleDebug
 
+          echo "Searching for generated APK..."
+
+          APK_PATH="$(find "$PROJECT_DIR" -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            -print -quit || true)"
+
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: Build finished but APK was not found."
+            find "$PROJECT_DIR" -type f -name '*.apk'
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/apk-output/KChoKeyboard.apk"
+
+          echo "APK copied successfully:"
+          ls -lh "$GITHUB_WORKSPACE/apk-output/"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: KChoKeyboard-APK
-          path: '**/build/outputs/apk/debug/*.apk'
+          path: apk-output/KChoKeyboard.apk
           if-no-files-found: error
