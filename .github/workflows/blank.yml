@@ -19,45 +19,72 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Locate Android project
+      - name: Find and extract Android project ZIP
         id: project
         shell: bash
         run: |
-          echo "Repository files:"
-          ls -la
+          set -euo pipefail
 
-          PROJECT_FILE=$(find . -maxdepth 5 -name settings.gradle.kts -type f | head -n 1)
+          echo "Searching ZIP files..."
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle.kts not found"
-            find . -maxdepth 5 -type f | head -n 100
+          mapfile -t ZIP_FILES < <(
+            find . -type f -iname "*.zip" \
+              -not -path "./.git/*" | sort
+          )
+
+          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: No ZIP file found."
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          PROJECT_DIR="${PROJECT_DIR#./}"
+          mkdir -p "$RUNNER_TEMP/kcho-extract"
 
-          if [ "$PROJECT_DIR" = "." ]; then
-            PROJECT_DIR="."
+          FOUND=""
+          INDEX=0
+
+          for ZIP in "${ZIP_FILES[@]}"; do
+            INDEX=$((INDEX + 1))
+            DEST="$RUNNER_TEMP/kcho-extract/$INDEX"
+
+            echo "Checking: $ZIP"
+            mkdir -p "$DEST"
+
+            if ! unzip -oq "$ZIP" -d "$DEST"; then
+              echo "Skipping invalid ZIP: $ZIP"
+              continue
+            fi
+
+            SETTINGS=$(find "$DEST" \
+              -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+              -not -path "*/.gradle/*" | head -n 1 || true)
+
+            if [ -n "$SETTINGS" ]; then
+              PROJECT_DIR=$(dirname "$SETTINGS")
+
+              if [ -f "$PROJECT_DIR/gradlew" ] && \
+                 [ -f "$PROJECT_DIR/app/build.gradle" -o \
+                   -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+                FOUND="$PROJECT_DIR"
+                echo "Android project found in: $ZIP"
+                break
+              fi
+            fi
+          done
+
+          if [ -z "$FOUND" ]; then
+            echo "ERROR: No valid Android Gradle project found in ZIP files."
+            echo "Expected settings.gradle(.kts), gradlew and app/build.gradle(.kts)."
+            exit 1
           fi
 
-          echo "Project directory: $PROJECT_DIR"
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-      - name: Verify project files
-        shell: bash
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: |
-          test -f settings.gradle.kts
-          test -f gradlew
-          test -f app/build.gradle.kts
-          echo "Android project verified."
+          echo "Project directory: $FOUND"
+          echo "dir=$FOUND" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -68,31 +95,29 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Grant execute permission
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: chmod +x gradlew
-
-      - name: Build Debug APK
+      - name: Build Debug APK with retry
         working-directory: ${{ steps.project.outputs.dir }}
         shell: bash
         run: |
           set +e
 
+          chmod +x gradlew
+
           for attempt in 1 2 3 4; do
             echo "Build attempt $attempt of 4"
 
             ./gradlew --no-daemon --stacktrace --max-workers=2 assembleDebug
-            result=$?
+            RESULT=$?
 
-            if [ "$result" -eq 0 ]; then
+            if [ "$RESULT" -eq 0 ]; then
               echo "BUILD SUCCESSFUL"
               exit 0
             fi
 
             if [ "$attempt" -lt 4 ]; then
-              wait_time=$((attempt * 30))
-              echo "Waiting $wait_time seconds before retry..."
-              sleep "$wait_time"
+              WAIT=$((attempt * 30))
+              echo "Retrying in $WAIT seconds..."
+              sleep "$WAIT"
             fi
           done
 
@@ -102,7 +127,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: KCho-Keyboard-Myanmar-Voice-APK
+          name: KCho-Keyboard-APK
           path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
